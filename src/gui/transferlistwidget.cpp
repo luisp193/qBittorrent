@@ -843,7 +843,8 @@ bool TransferListWidget::isAutoDeleteStalledEnabled()
 
 void TransferListWidget::setAutoDeleteStalledEnabled(const bool enabled)
 {
-    SettingValue<bool>(AUTO_DELETE_STALLED_KEY) = enabled;
+    SettingValue<bool> setting {AUTO_DELETE_STALLED_KEY};
+    setting = enabled;
     LogMsg(enabled
         ? tr("Autoborrado activado: las descargas que lleven más de %1 días sin bajar nada se borrarán con sus archivos").arg(STALLED_DAYS)
         : tr("Autoborrado de descargas estancadas desactivado"));
