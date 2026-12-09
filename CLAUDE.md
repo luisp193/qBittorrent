@@ -45,6 +45,8 @@ Se compila en GitHub Actions con `.github/workflows/build_ubuntu_appimage.yaml`:
 | V4 | Más ligero para ver películas con VLC: prioridad baja de disco y CPU, E/S de disco "simple pread/pwrite" por defecto y **modo película** (tortuga automática con VLC abierto) | `src/app/application.cpp`, `src/base/bittorrent/sessionimpl.cpp` |
 | V5 | BORRADAS pasa de categoría a **estado "Borradas"** en el panel Estado (la descarga conserva su categoría) | `src/base/torrentfilter.cpp/.h`, `src/gui/transferlistfilters/statusfilterwidget.cpp/.h`, `src/gui/transferlistfilters/tagfilterproxymodel.cpp/.h`, `src/gui/transferlistwidget.cpp/.h` |
 | V6 | Una descarga en estado "Archivos faltantes" (tras reiniciar con los archivos borrados el progreso vuelve a 0) también cuenta como borrada si no existe ningún archivo | `src/gui/transferlistwidget.cpp` |
+| V7 | Base oficial 5.3.1 (revisión mensual) | — |
+| V8 | **Autoborrado de descargas estancadas**: casilla en "Descargando" del panel Estado; marcada, borra con sus archivos las descargas que llevan más de 5 días sin bajar nada | `src/gui/transferlistwidget.cpp/.h`, `src/gui/transferlistfilters/statusfilterwidget.cpp/.h` |
 
 ### Detalle de "más ligero / modo película" (V4)
 
@@ -63,6 +65,17 @@ Código en `src/gui/transferlistwidget.cpp`: `isTorrentDeleted()`, `hasFilesAgai
 - La etiqueta interna no se ve en el panel Etiquetas (`TagFilterProxyModel::filterAcceptsRow`) ni en el submenú Etiquetas, y "Quitar todas" las etiquetas la conserva. Sí aparece en la columna Etiquetas.
 - "Comprobar borrado" (botón derecho) marca las seleccionadas que estén borradas y **saca de Borradas** las que vuelvan a tener algún archivo en el disco (siguen detenidas), y muestra un mensaje con el resultado.
 - Migración: hasta V4 se usaba la **categoría** `BORRADAS`. En la revisión (a los 2 min y cada 24 h) las descargas de esa categoría pasan al estado Borradas (sin categoría) y la categoría se elimina.
+
+### Detalle del autoborrado de descargas estancadas (V8)
+
+- El elemento **"Descargando"** del panel Estado tiene una **casilla** (`Qt::ItemIsUserCheckable`). Su valor se guarda en `TransferList/AutoDeleteStalledDownloads` (desactivada por defecto).
+- Al marcarla sale una confirmación que dice cuántas descargas se borrarían ya; si se acepta, se borran en ese momento. Después se revisa a los 3 min de arrancar y **cada hora**.
+- Se borra (con `TorrentRemoveOption::RemoveContent`, es decir, **también del disco**) una descarga si:
+  - está en "Descargando" (`isDownloading()`), no completada, ni comprobándose, ni moviéndose, ni en Borradas;
+  - lleva **más de 5 días sin bajar nada** (`timeSinceDownload()`; si nunca ha bajado nada, desde `addedTime()`);
+  - y ha estado **activa al menos 5 días en total** (`activeTime()`), para no borrar al momento una descarga vieja que se acaba de reanudar.
+- Las detenidas no se tocan. Cada borrado se anota en el Registro como aviso.
+- Código: `isAutoDeleteStalledEnabled()`, `setAutoDeleteStalledEnabled()`, `stalledDownloadsToDelete()`, `deleteStalledDownloads()` en `transferlistwidget.cpp`; `handleItemChanged()` en `statusfilterwidget.cpp`. Los días están en la constante `STALLED_DAYS`.
 
 ## Revisión mensual automática
 

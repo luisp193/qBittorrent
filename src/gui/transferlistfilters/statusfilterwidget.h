@@ -37,6 +37,8 @@
 #include "base/torrentfilter.h"
 #include "basefilterwidget.h"
 
+class QListWidgetItem;
+
 class StatusFilterWidget final : public BaseFilterWidget
 {
     Q_OBJECT
@@ -57,6 +59,7 @@ private:
     void torrentAboutToBeDeleted(BitTorrent::Torrent *) override;
 
     void configure();
+    void handleItemChanged(QListWidgetItem *changedItem);
 
     void update(const QList<BitTorrent::Torrent *> &torrents);
     void updateTorrentStatus(const BitTorrent::Torrent *torrent);

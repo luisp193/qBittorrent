@@ -34,6 +34,7 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QFileDialog>
 #include <QHeaderView>
@@ -54,6 +55,7 @@
 #include "base/logger.h"
 #include "base/path.h"
 #include "base/preferences.h"
+#include "base/settingvalue.h"
 #include "base/torrentfilter.h"
 #include "base/utils/compare.h"
 #include "base/utils/fs.h"
@@ -239,6 +241,13 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
     deletedCheckTimer->setInterval(std::chrono::hours(24));
     connect(deletedCheckTimer, &QTimer::timeout, this, &TransferListWidget::checkDeletedAllTorrents);
     deletedCheckTimer->start();
+
+    // Autoborrado de descargas estancadas: al poco de arrancar y después cada hora
+    QTimer::singleShot(std::chrono::minutes(3), this, &TransferListWidget::deleteStalledDownloads);
+    auto *stalledCheckTimer = new QTimer(this);
+    stalledCheckTimer->setInterval(std::chrono::hours(1));
+    connect(stalledCheckTimer, &QTimer::timeout, this, &TransferListWidget::deleteStalledDownloads);
+    stalledCheckTimer->start();
 }
 
 TransferListWidget::~TransferListWidget()
@@ -806,6 +815,74 @@ void TransferListWidget::checkDeletedSelectedTorrents()
     if (lines.isEmpty())
         lines << tr("Ninguna de las descargas seleccionadas está borrada: sus archivos siguen en el disco (o ya estaban en Borradas).");
     QMessageBox::information(this, tr("Comprobar borrado"), lines.join(u"\n\n"_s));
+}
+
+namespace
+{
+    const QString AUTO_DELETE_STALLED_KEY = u"TransferList/AutoDeleteStalledDownloads"_s;
+    // Días sin bajar nada para que una descarga se borre sola
+    const int STALLED_DAYS = 5;
+
+    // Segundos que lleva una descarga sin recibir datos. Si nunca ha bajado nada,
+    // se cuenta desde que se añadió.
+    qlonglong secondsWithoutDownloading(const BitTorrent::Torrent *torrent)
+    {
+        const qlonglong sinceDownload = torrent->timeSinceDownload();
+        if (sinceDownload >= 0)
+            return sinceDownload;
+
+        const QDateTime added = torrent->addedTime();
+        return added.isValid() ? added.secsTo(QDateTime::currentDateTime()) : 0;
+    }
+}
+
+bool TransferListWidget::isAutoDeleteStalledEnabled()
+{
+    return SettingValue<bool>(AUTO_DELETE_STALLED_KEY).get(false);
+}
+
+void TransferListWidget::setAutoDeleteStalledEnabled(const bool enabled)
+{
+    SettingValue<bool>(AUTO_DELETE_STALLED_KEY) = enabled;
+    LogMsg(enabled
+        ? tr("Autoborrado activado: las descargas que lleven más de %1 días sin bajar nada se borrarán con sus archivos").arg(STALLED_DAYS)
+        : tr("Autoborrado de descargas estancadas desactivado"));
+}
+
+// Descargas en curso (las del estado "Descargando") que llevan más de STALLED_DAYS días sin bajar nada.
+// No cuenta las detenidas, las completadas, las de Borradas ni las que se están comprobando o moviendo.
+QList<BitTorrent::Torrent *> TransferListWidget::stalledDownloadsToDelete() const
+{
+    const qlonglong limit = static_cast<qlonglong>(STALLED_DAYS) * 24 * 60 * 60;
+    QList<BitTorrent::Torrent *> result;
+    for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
+    {
+        if (!torrent->isDownloading() || torrent->isFinished() || torrent->isChecking()
+            || torrent->isMoving() || isMarkedDeleted(torrent))
+        {
+            continue;
+        }
+
+        // Además tiene que haber estado activa (sin detener) al menos ese tiempo en total:
+        // así no se borra al momento una descarga vieja que se acaba de reanudar.
+        if ((secondsWithoutDownloading(torrent) >= limit) && (torrent->activeTime() >= limit))
+            result.append(torrent);
+    }
+    return result;
+}
+
+void TransferListWidget::deleteStalledDownloads()
+{
+    if (!isAutoDeleteStalledEnabled())
+        return;
+
+    auto *session = BitTorrent::Session::instance();
+    for (const BitTorrent::Torrent *torrent : asConst(stalledDownloadsToDelete()))
+    {
+        LogMsg(tr("Autoborrado: más de %1 días sin bajar nada, se borra con sus archivos: \"%2\"")
+            .arg(QString::number(STALLED_DAYS), torrent->name()), Log::WARNING);
+        session->removeTorrent(torrent->id(), BitTorrent::TorrentRemoveOption::RemoveContent);
+    }
 }
 
 void TransferListWidget::recheckSelectedTorrents()

@@ -62,6 +62,12 @@ public:
     ~TransferListWidget() override;
     TransferListModel *getSourceModel() const;
 
+    // Autoborrado de descargas estancadas (casilla de "Descargando" en el panel Estado)
+    static bool isAutoDeleteStalledEnabled();
+    static void setAutoDeleteStalledEnabled(bool enabled);
+    QList<BitTorrent::Torrent *> stalledDownloadsToDelete() const;
+    void deleteStalledDownloads();
+
 public slots:
     void setSelectionCategory(const QString &category);
     void addSelectionTag(const Tag &tag);

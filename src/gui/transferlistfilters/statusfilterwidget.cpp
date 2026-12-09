@@ -31,6 +31,7 @@
 
 #include <QListWidgetItem>
 #include <QMenu>
+#include <QMessageBox>
 
 #include "base/bittorrent/session.h"
 #include "base/global.h"
@@ -49,6 +50,11 @@ StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *tran
     auto *downloading = new QListWidgetItem(this);
     downloading->setData(Qt::DisplayRole, tr("Downloading (0)"));
     downloading->setData(Qt::DecorationRole, UIThemeManager::instance()->getIcon(u"downloading"_s));
+    // Casilla de autoborrado: marcada = se borran (con sus archivos) las descargas
+    // que llevan más de 5 días sin bajar nada
+    downloading->setFlags(downloading->flags() | Qt::ItemIsUserCheckable);
+    downloading->setCheckState(TransferListWidget::isAutoDeleteStalledEnabled() ? Qt::Checked : Qt::Unchecked);
+    downloading->setToolTip(tr("Casilla marcada: las descargas que lleven más de 5 días sin bajar nada se borran solas, incluidos sus archivos del disco.\nSe revisa cada hora."));
     auto *seeding = new QListWidgetItem(this);
     seeding->setData(Qt::DisplayRole, tr("Seeding (0)"));
     seeding->setData(Qt::DecorationRole, UIThemeManager::instance()->getIcon(u"upload"_s, u"uploading"_s));
@@ -98,6 +104,8 @@ StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *tran
             , this, [this](BitTorrent::Torrent *torrent, const Tag &) { update({torrent}); });
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentTagRemoved
             , this, [this](BitTorrent::Torrent *torrent, const Tag &) { update({torrent}); });
+
+    connect(this, &QListWidget::itemChanged, this, &StatusFilterWidget::handleItemChanged);
 
     const Preferences *const pref = Preferences::instance();
     connect(pref, &Preferences::changed, this, &StatusFilterWidget::configure);
@@ -220,6 +228,38 @@ void StatusFilterWidget::update(const QList<BitTorrent::Torrent *> &torrents)
         hideZeroItems();
         updateGeometry();
     }
+}
+
+void StatusFilterWidget::handleItemChanged(QListWidgetItem *changedItem)
+{
+    if (changedItem != item(TorrentFilter::Downloading))
+        return;
+
+    const bool checked = (changedItem->checkState() == Qt::Checked);
+    if (checked == TransferListWidget::isAutoDeleteStalledEnabled())
+        return; // ha cambiado solo el texto del contador
+
+    if (checked)
+    {
+        const int count = transferList()->stalledDownloadsToDelete().size();
+        const QString text = (count > 0)
+            ? tr("Ahora mismo hay %1 descargas que llevan más de 5 días sin bajar nada.\n\n"
+                 "Se borrarán YA, incluidos sus archivos del disco, y a partir de ahora se revisará cada hora.\n\n"
+                 "¿Activar el autoborrado?").arg(count)
+            : tr("Ninguna descarga lleva ahora más de 5 días sin bajar nada.\n\n"
+                 "A partir de ahora, cada hora se borrarán, incluidos sus archivos del disco, las que lleguen a ese límite.\n\n"
+                 "¿Activar el autoborrado?");
+        if (QMessageBox::question(this, tr("Autoborrado de descargas estancadas"), text) != QMessageBox::Yes)
+        {
+            const QSignalBlocker blocker {this};
+            changedItem->setCheckState(Qt::Unchecked);
+            return;
+        }
+    }
+
+    TransferListWidget::setAutoDeleteStalledEnabled(checked);
+    if (checked)
+        transferList()->deleteStalledDownloads();
 }
 
 void StatusFilterWidget::showMenu()
