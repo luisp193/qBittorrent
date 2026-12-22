@@ -47,12 +47,13 @@ Se compila en GitHub Actions con `.github/workflows/build_ubuntu_appimage.yaml`:
 | V6 | Una descarga en estado "Archivos faltantes" (tras reiniciar con los archivos borrados el progreso vuelve a 0) también cuenta como borrada si no existe ningún archivo | `src/gui/transferlistwidget.cpp` |
 | V7 | Base oficial 5.3.1 (revisión mensual) | — |
 | V8 | **Autoborrado de descargas estancadas**: casilla en "Descargando" del panel Estado; marcada, borra con sus archivos las descargas que llevan más de 5 días sin bajar nada | `src/gui/transferlistwidget.cpp/.h`, `src/gui/transferlistfilters/statusfilterwidget.cpp/.h` |
+| V9 | **Modo película al instante**: la velocidad baja en el momento de darle a previsualizar (antes de abrir VLC), y VLC ya no hereda la prioridad baja de qBittorrent | `src/base/moviemode.cpp/.h`, `src/app/application.cpp`, `src/gui/transferlistwidget.cpp`, `src/gui/torrentcontentwidget.cpp` |
 
 ### Detalle de "más ligero / modo película" (V4)
 
-- Al arrancar (solo Linux), antes de crear los hilos de libtorrent: `nice 10` y E/S de disco en clase **idle** (`ioprio_set`). qBittorrent solo usa el disco cuando VLC u otro programa no lo necesita. Funciones `applyLowProcessPriority()` en `application.cpp`.
+- Al arrancar (solo Linux), justo después de crear la sesión: `nice 10` y E/S de disco en clase **idle** (`ioprio_set`) para todos los hilos **menos el principal**. Función `applyLowThreadsPriority()` en `application.cpp`. Hasta V8 se aplicaba también al hilo principal, y VLC, abierto desde qBittorrent, heredaba esa prioridad baja y tardaba mucho en arrancar.
 - Tipo de E/S de disco por defecto = `SimplePreadPwrite` en vez de `Default` (mmap). Evita los picos de memoria y de escritura a disco de libtorrent 2.0 que congelan el sistema. Se puede cambiar en Opciones → Avanzado → "Tipo de E/S de disco".
-- **Modo película**: cada 5 s mira en `/proc/*/comm` si hay un proceso `vlc`. Si lo hay, activa los límites de velocidad alternativos (la tortuga, por defecto 10 KiB/s) y lo anota en el Registro; al cerrar VLC los quita (solo si los puso él). Al salir de qBittorrent también los quita. Funciones `isVlcRunning()`, `startVlcWatcher()`, `restoreVlcWatcherSpeedLimit()`.
+- **Modo película** (`src/base/moviemode.cpp`, desde V9): `movieRequested()` activa los límites de velocidad alternativos (la tortuga, por defecto 10 KiB/s) al darle a previsualizar o al abrir un vídeo desde la pestaña Contenido, antes de lanzar VLC. Además, cada 2 s mira en `/proc/*/comm` si hay un proceso `vlc`, para cuando se abre por fuera. Al cerrar VLC quita la tortuga (solo si la puso él); si VLC no aparece en 60 s, también. Al salir de qBittorrent la quita (`restore()`). Usa los valores que Luis tenga puestos como límites alternativos y los anota en el Registro.
 
 ### Detalle de "Borradas" (V2, estado desde V5)
 

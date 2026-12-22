@@ -53,6 +53,7 @@
 #include "base/bittorrent/trackerentrystatus.h"
 #include "base/global.h"
 #include "base/logger.h"
+#include "base/moviemode.h"
 #include "base/path.h"
 #include "base/preferences.h"
 #include "base/settingvalue.h"
@@ -263,6 +264,7 @@ TransferListModel *TransferListWidget::getSourceModel() const
 
 void TransferListWidget::previewFile(const Path &filePath)
 {
+    MovieMode::movieRequested();
     Utils::Gui::openPath(filePath);
 }
 
@@ -1762,6 +1764,9 @@ void TransferListWidget::wheelEvent(QWheelEvent *event)
 
 void TransferListWidget::openPreviewSelectDialog(const BitTorrent::Torrent *torrent)
 {
+    // Propio: bajar la velocidad ya, sin esperar a que se elija el archivo
+    MovieMode::movieRequested();
+
     auto *dialog = new PreviewSelectDialog(this, torrent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     // Qt::QueuedConnection is required to prevent a bug on wayland compositors where the preview won't open.

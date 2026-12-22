@@ -76,6 +76,7 @@ add_library(qbt_base STATIC
     interfaces/iapplication.h
     keyvaluedatastorage.h
     logger.h
+    moviemode.h
     net/dnsupdater.h
     net/downloadhandlerimpl.h
     net/downloadmanager.h
@@ -184,6 +185,7 @@ add_library(qbt_base STATIC
     http/server.cpp
     keyvaluedatastorage.cpp
     logger.cpp
+    moviemode.cpp
     net/dnsupdater.cpp
     net/downloadhandlerimpl.cpp
     net/downloadmanager.cpp

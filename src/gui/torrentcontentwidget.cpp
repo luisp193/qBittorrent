@@ -43,7 +43,9 @@
 #include <QWheelEvent>
 
 #include "base/bittorrent/torrentcontenthandler.h"
+#include "base/moviemode.h"
 #include "base/path.h"
+#include "base/utils/misc.h"
 #include "base/utils/string.h"
 #include "autoexpandabledialog.h"
 #include "raisedmessagebox.h"
@@ -486,8 +488,12 @@ void TorrentContentWidget::openItem(const QModelIndex &index) const
     if (!index.isValid())
         return;
 
+    const Path path = getFullPath(index);
+    if (Utils::Misc::isPreviewable(path))
+        MovieMode::movieRequested();
+
     m_model->contentHandler()->flushCache();  // Flush data
-    Utils::Gui::openPath(getFullPath(index));
+    Utils::Gui::openPath(path);
 }
 
 void TorrentContentWidget::openParentFolder(const QModelIndex &index)

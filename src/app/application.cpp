@@ -55,8 +55,6 @@
 #include <QMetaObject>
 #include <QProcess>
 #include <QDir>
-#include <QFile>
-#include <QTimer>
 
 #ifndef DISABLE_GUI
 #include <QAbstractButton>
@@ -82,6 +80,7 @@
 #include "base/exceptions.h"
 #include "base/global.h"
 #include "base/logger.h"
+#include "base/moviemode.h"
 #include "base/net/downloadmanager.h"
 #include "base/net/geoipmanager.h"
 #include "base/net/proxyconfigurationmanager.h"
@@ -126,89 +125,26 @@
 namespace
 {
     // Propio: qBittorrent cede el disco y la CPU a los demás programas (p. ej. VLC).
-    // Se llama antes de crear los hilos de libtorrent, que heredan estos valores.
-    void applyLowProcessPriority()
+    // Se llama después de crear los hilos de libtorrent y cambia todos los hilos menos
+    // el principal: los programas que abre qBittorrent (VLC al previsualizar) heredan
+    // la prioridad del hilo principal, y si fuera baja tardarían mucho en arrancar.
+    void applyLowThreadsPriority()
     {
-        // CPU: prioridad baja (nice 10)
-        [[maybe_unused]] const int cpuResult = ::setpriority(PRIO_PROCESS, 0, 10);
-
-        // Disco: clase "idle", solo usa el disco cuando nadie más lo necesita
         const int IOPRIO_CLASS_SHIFT = 13;
         const int IOPRIO_CLASS_IDLE = 3;
         const int IOPRIO_WHO_PROCESS = 1;
-        [[maybe_unused]] const long ioResult = ::syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, (IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT));
-    }
 
-    bool isVlcRunning()
-    {
-        const QStringList pids = QDir(u"/proc"_s).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const QString &pid : pids)
+        const QStringList threadIDs = QDir(u"/proc/self/task"_s).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &threadID : threadIDs)
         {
-            if (pid.isEmpty() || !pid.at(0).isDigit())
+            const int tid = threadID.toInt();
+            if ((tid <= 0) || (tid == ::getpid()))
                 continue;
 
-            QFile commFile {u"/proc/"_s + pid + u"/comm"_s};
-            if (!commFile.open(QIODevice::ReadOnly))
-                continue;
-
-            if (commFile.readAll().trimmed() == "vlc")
-                return true;
-        }
-        return false;
-    }
-
-    // Propio: "modo película". Mientras VLC esté abierto se activan los límites
-    // de velocidad alternativos (la tortuga) y se quitan al cerrarlo.
-    struct VlcWatcherState
-    {
-        bool vlcOpen = false;
-        bool changedByUs = false;
-    };
-    VlcWatcherState vlcWatcherState;
-
-    void startVlcWatcher(QObject *parent)
-    {
-        VlcWatcherState *state = &vlcWatcherState;
-
-        auto *timer = new QTimer(parent);
-        QObject::connect(timer, &QTimer::timeout, parent, [state]
-        {
-            auto *session = BitTorrent::Session::instance();
-            if (!session)
-                return;
-
-            const bool vlcOpen = isVlcRunning();
-            if (vlcOpen == state->vlcOpen)
-                return;
-
-            state->vlcOpen = vlcOpen;
-            if (vlcOpen)
-            {
-                if (!session->isAltGlobalSpeedLimitEnabled())
-                {
-                    session->setAltGlobalSpeedLimitEnabled(true);
-                    state->changedByUs = true;
-                    LogMsg(QCoreApplication::translate("Application", "VLC abierto: se activan los límites de velocidad alternativos (modo película)."));
-                }
-            }
-            else if (state->changedByUs)
-            {
-                session->setAltGlobalSpeedLimitEnabled(false);
-                state->changedByUs = false;
-                LogMsg(QCoreApplication::translate("Application", "VLC cerrado: se quitan los límites de velocidad alternativos."));
-            }
-        });
-        timer->start(5000);
-    }
-
-    // Si se cierra qBittorrent con VLC abierto, no dejar la tortuga puesta
-    void restoreVlcWatcherSpeedLimit()
-    {
-        auto *session = BitTorrent::Session::instance();
-        if (session && vlcWatcherState.changedByUs)
-        {
-            session->setAltGlobalSpeedLimitEnabled(false);
-            vlcWatcherState.changedByUs = false;
+            // CPU: prioridad baja (nice 10)
+            [[maybe_unused]] const int cpuResult = ::setpriority(PRIO_PROCESS, tid, 10);
+            // Disco: clase "idle", solo usa el disco cuando nadie más lo necesita
+            [[maybe_unused]] const long ioResult = ::syscall(SYS_ioprio_set, IOPRIO_WHO_PROCESS, tid, (IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT));
         }
     }
 }
@@ -1008,14 +944,11 @@ int Application::exec()
     Net::ProxyConfigurationManager::initInstance();
     Net::DownloadManager::initInstance();
 
-#ifdef Q_OS_LINUX
-    applyLowProcessPriority();
-#endif
-
     BitTorrent::Session::initInstance();
 
 #ifdef Q_OS_LINUX
-    startVlcWatcher(this);
+    applyLowThreadsPriority();
+    MovieMode::startWatcher(this);
 #endif
 
 #ifndef DISABLE_GUI
@@ -1599,7 +1532,7 @@ void Application::cleanup()
     delete m_addTorrentManager;
 #endif
 #ifdef Q_OS_LINUX
-    restoreVlcWatcherSpeedLimit();
+    MovieMode::restore();
 #endif
     BitTorrent::Session::freeInstance();
     Net::ReverseResolution::freeInstance();
